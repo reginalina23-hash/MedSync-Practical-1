@@ -1,9 +1,20 @@
 // main.dart
 import 'package:flutter/material.dart';
-String registeredEmail = '';
-String registeredPassword = '';
+import 'package:flutter/foundation.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
 
-void main() {
+import 'models/medication.dart';
+import 'database/database_helper.dart';
+Map<String, Object?>? loggedInUser;
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  if (kIsWeb) {
+    databaseFactory = databaseFactoryFfiWeb;
+  }
+
   runApp(const MedSyncApp());
 }
 
@@ -166,63 +177,6 @@ void showMessage(BuildContext context, String message) {
     SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
   );
 }
-
-// DATA MODEL
-class Medication {
-  String name;
-  String dosage;
-  String frequency;
-  String startDate;
-  String endDate;
-  List<String> times;
-  bool active;
-
-  Medication({
-    required this.name,
-    required this.dosage,
-    required this.frequency,
-    required this.startDate,
-    required this.endDate,
-    required this.times,
-    this.active = true,
-  });
-}
-
-final List<Medication> medStore = [
-  Medication(
-    name: 'Paracetamol 500mg',
-    dosage: '1 tablet',
-    frequency: '3 times daily',
-    startDate: '20 Nov 2026',
-    endDate: '',
-    times: ['08:00 AM', '02:00 PM', '08:00 PM'],
-  ),
-  Medication(
-    name: 'Vitamin D 1000IU',
-    dosage: '1 capsule',
-    frequency: 'Once daily',
-    startDate: '20 Nov 2026',
-    endDate: '',
-    times: ['08:00 AM'],
-  ),
-  Medication(
-    name: 'Amoxicillin 500mg',
-    dosage: '1 capsule',
-    frequency: '3 times daily',
-    startDate: '20 Nov 2026',
-    endDate: '25 Nov 2026',
-    times: ['08:00 AM', '02:00 PM', '08:00 PM'],
-  ),
-  Medication(
-    name: 'Atorvastatin 20mg',
-    dosage: '1 tablet',
-    frequency: 'Once daily',
-    startDate: '20 Nov 2026',
-    endDate: '',
-    times: ['08:00 PM'],
-  ),
-];
-
 
 // 1. SPLASH SCREEN
 class SplashScreen extends StatelessWidget {
@@ -521,6 +475,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 }
 
+
 // 5. LOGIN
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -533,11 +488,56 @@ class _LoginScreenState extends State<LoginScreen> {
   final email = TextEditingController();
   final password = TextEditingController();
 
+  bool obscurePassword = true;
+  bool isLoading = false;
+
   @override
   void dispose() {
     email.dispose();
     password.dispose();
     super.dispose();
+  }
+
+  Future<void> login() async {
+    if (email.text.trim().isEmpty || password.text.isEmpty) {
+      showMessage(context, 'Please enter your email and password.');
+      return;
+    }
+
+    setState(() => isLoading = true);
+
+    try {
+      final user = await DatabaseHelper.instance.authenticateUser(
+        email: email.text.trim(),
+        password: password.text,
+      );
+
+      if (!mounted) return;
+
+      setState(() => isLoading = false);
+
+      if (user == null) {
+        showMessage(
+          context,
+          'Invalid email or password. Please try again.',
+        );
+        return;
+      }
+
+      loggedInUser = user;
+
+      showMessage(context, 'Login successful! Welcome back.');
+
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => const MainShell()),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() => isLoading = false);
+      showMessage(context, 'Unable to login. Please try again.');
+    }
   }
 
   @override
@@ -564,11 +564,16 @@ class _LoginScreenState extends State<LoginScreen> {
               const Center(
                 child: Text(
                   'Smart Medication Management',
-style: TextStyle(color: medDarkBlue, fontSize: 11),                ),
+                  style: TextStyle(color: medDarkBlue, fontSize: 11),
+                ),
               ),
               const SizedBox(height: 35),
-              pageHeading('Login to Your Account', 'Welcome back to MedSync.'),
+              pageHeading(
+                'Login to Your Account',
+                'Welcome back to MedSync.',
+              ),
               const SizedBox(height: 22),
+
               fieldLabel('Email Address'),
               TextField(
                 controller: email,
@@ -578,54 +583,68 @@ style: TextStyle(color: medDarkBlue, fontSize: 11),                ),
                   prefixIcon: Icon(Icons.person_outline),
                 ),
               ),
+
               const SizedBox(height: 17),
+
               fieldLabel('Password'),
               TextField(
                 controller: password,
-                obscureText: true,
-                decoration: const InputDecoration(
+                obscureText: obscurePassword,
+                decoration: InputDecoration(
                   hintText: 'Enter your password',
-                  prefixIcon: Icon(Icons.lock_outline),
-                  suffixIcon: Icon(Icons.visibility_outlined),
+                  prefixIcon: const Icon(Icons.lock_outline),
+                  suffixIcon: IconButton(
+                    icon: Icon(
+                      obscurePassword
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                    ),
+                    onPressed: () {
+                      setState(() {
+                        obscurePassword = !obscurePassword;
+                      });
+                    },
+                  ),
                 ),
               ),
+
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton(
-                  onPressed: () => showMessage(context, 'Password reset is a demo feature.'),
+                  onPressed: () => showMessage(
+                    context,
+                    'Password reset is a demo feature.',
+                  ),
                   child: const Text('Forgot Password?'),
                 ),
               ),
+
               const SizedBox(height: 10),
+
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
                   style: medButton(),
-                  onPressed: () {
-  if (email.text.trim().isEmpty || password.text.isEmpty) {
-    showMessage(context, 'Please enter your email and password.');
-    return;
-  }
-
-  if (email.text.trim() != registeredEmail ||
-      password.text != registeredPassword) {
-    showMessage(context, 'Invalid email or password. Please try again.');
-    return;
-  }
-
-  showMessage(context, 'Login successful! Welcome back.');
-
-  Navigator.pushReplacement(
-    context,
-    MaterialPageRoute(builder: (_) => const MainShell()),
-  );
-},
-                  child: const Text('Login'),
+                  onPressed: isLoading ? null : login,
+                  child: isLoading
+                      ? const SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : const Text('Login'),
                 ),
               ),
+
               const SizedBox(height: 14),
-              const Center(child: Text('or', style: TextStyle(color: medMuted))),
+              const Center(
+                child: Text('or', style: TextStyle(color: medMuted)),
+              ),
               const SizedBox(height: 8),
+
               OutlinedButton(
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(double.infinity, 48),
@@ -637,21 +656,25 @@ style: TextStyle(color: medDarkBlue, fontSize: 11),                ),
                 ),
                 onPressed: () => Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => const RegisterScreen()),
+                  MaterialPageRoute(
+                    builder: (_) => const RegisterScreen(),
+                  ),
                 ),
                 child: const Text('Create an account'),
               ),
+
               const SizedBox(height: 18),
               const Center(
                 child: Text(
                   'By continuing, you agree to our Terms & Conditions\nand Privacy Policy.',
                   textAlign: TextAlign.center,
-style: TextStyle(
-  color: medDarkBlue,
-  fontSize: 10,
-  height: 1.5,
-  fontWeight: FontWeight.w700,
-),                ),
+                  style: TextStyle(
+                    color: medDarkBlue,
+                    fontSize: 10,
+                    height: 1.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
             ],
           ),
@@ -675,6 +698,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final phone = TextEditingController();
   final password = TextEditingController();
   bool agree = true;
+  bool isLoading = false;
 
   @override
   void dispose() {
@@ -719,30 +743,64 @@ class _RegisterScreenState extends State<RegisterScreen> {
               ),
               const SizedBox(height: 15),
               ElevatedButton(
-                style: medButton(),
-                onPressed: () {
-  if (name.text.trim().isEmpty ||
-      email.text.trim().isEmpty ||
-      phone.text.trim().isEmpty ||
-      password.text.isEmpty ||
-      !agree) {
-    showMessage(context, 'Complete all fields and accept the terms.');
-    return;
-  }
+  style: medButton(),
+  onPressed: isLoading
+      ? null
+      : () async {
+          if (name.text.trim().isEmpty ||
+              email.text.trim().isEmpty ||
+              phone.text.trim().isEmpty ||
+              password.text.isEmpty ||
+              !agree) {
+            showMessage(
+              context,
+              'Complete all fields and accept the terms.',
+            );
+            return;
+          }
 
-  registeredEmail = email.text.trim();
-  registeredPassword = password.text;
+          setState(() => isLoading = true);
 
-showMessage(context, 'Registration successful! Please login.');
+          try {
+            await DatabaseHelper.instance.registerUser(
+              fullName: name.text.trim(),
+              email: email.text.trim(),
+              phone: phone.text.trim(),
+              password: password.text,
+            );
 
-Navigator.pushAndRemoveUntil(
-  context,
-  MaterialPageRoute(builder: (_) => const LoginScreen()),
-  (route) => false,
-);
-},
-                child: const Text('Register'),
+            if (!mounted) return;
+
+            setState(() => isLoading = false);
+
+            showMessage(
+              context,
+              'Registration successful! Please login.',
+            );
+
+            Navigator.pushAndRemoveUntil(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const LoginScreen(),
               ),
+              (route) => false,
+            );
+          } catch (e) {
+            if (!mounted) return;
+
+            setState(() => isLoading = false);
+
+            showMessage(
+              context,
+              'Registration failed: ${e.toString()}',
+            );
+          }
+        },
+  child: isLoading
+      ? const CircularProgressIndicator(color: Colors.white)
+      : const Text('Register'),
+),
+
               const SizedBox(height: 12),
               Center(
                 child: TextButton(
@@ -767,28 +825,52 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
-  int index = 0;
+int index = 0;
+  int refreshVersion = 0;
 
-  void goTo(int value) => setState(() => index = value);
+  void goTo(int value) {
+    setState(() {
+      index = value;
+    });
+  }
+
+void refreshAllPages() {
+  setState(() {
+    refreshVersion++;
+  });
+}
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      DashboardPage(onOpenMedications: () => goTo(1), onAdd: () async {
+   final pages = [
+  DashboardPage(
+    key: ValueKey(refreshVersion),
+    onOpenMedications: () => goTo(1),
+    onAdd: () async {
   final message = await Navigator.push<String>(
     context,
-    MaterialPageRoute(builder: (_) => const MedicationFormScreen()),
+    MaterialPageRoute(builder: (_) => const MedicationFormScreen(),
+    ),
   );
 
-  setState(() {});
+if(!mounted) return;
+
+refreshAllPages();
 
   if (message != null && mounted) {
     showMessage(context, message);
   }
-}),
-      MedicationListPage(onChanged: () => setState(() {})),
-      const DoseSchedulePage(),
-      const SettingsPage(),
+},
+  ),
+
+
+MedicationListPage(
+  key: ValueKey(refreshVersion),
+  onChanged: refreshAllPages,
+),    
+DoseSchedulePage(
+  key: ValueKey(refreshVersion),
+),      const SettingsPage(),
     ];
 
     return Scaffold(
@@ -826,97 +908,236 @@ class _MainShellState extends State<MainShell> {
   }
 }
 
-// 7. DASHBOARD
+
+ // 7. DASHBOARD
 class DashboardPage extends StatelessWidget {
   final VoidCallback onOpenMedications;
   final VoidCallback onAdd;
 
-  const DashboardPage({super.key, required this.onOpenMedications, required this.onAdd});
+  const DashboardPage({
+    super.key,
+    required this.onOpenMedications,
+    required this.onAdd,
+  });
+
+  // ADD THE FUNCTION HERE 👇
+  String getGreeting() {
+    final malaysiaTime = DateTime.now().toUtc().add(
+      const Duration(hours: 8),
+    );
+
+    final hour = malaysiaTime.hour;
+
+    if (hour >= 5 && hour < 12) {
+      return 'Good Morning,';
+    } else if (hour >= 12 && hour < 18) {
+      return 'Good Afternoon,';
+    } else {
+      return 'Good Evening,';
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final upcoming = medStore.where((m) => m.active).take(2).toList();
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 15, 18, 22),
-      children: [
-        Row(
+    return FutureBuilder<List<Medication>>(
+      future: DatabaseHelper.instance.getMedications(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+
+        if (snapshot.hasError) {
+          return const Center(child: Text('Unable to load medications.'));
+        }
+
+        final upcoming = (snapshot.data ?? [])
+            .where((m) => m.active)
+            .take(2)
+            .toList();
+
+        String getReminderTime(String period) {
+  for (final medication in snapshot.data ?? []) {
+    if (!medication.active) continue;
+
+    for (final time in medication.times) {
+      final parts = time.trim().split(' ');
+      if (parts.length < 2) continue;
+
+      final hour = int.tryParse(parts[0].split(':')[0]);
+      if (hour == null) continue;
+
+      final suffix = parts.last.toUpperCase();
+
+      if (period == 'Morning' && suffix == 'AM') {
+        return time;
+      }
+
+      if (period == 'Afternoon' &&
+          suffix == 'PM' && hour <= 5) {
+        return time;
+      }
+
+      if (period == 'Evening' &&
+          suffix == 'PM' && hour >= 6) {
+        return time;
+      }
+    }
+  }
+
+  return 'No reminder';
+}
+        
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(18, 15, 18, 22),
           children: [
-            const CircleAvatar(
-              radius: 23,
-              backgroundColor: medPaleBlue,
-              child: Icon(Icons.person, color: medBlue),
+            Row(
+              children: [
+                const CircleAvatar(
+                  radius: 23,
+                  backgroundColor: medPaleBlue,
+                  child: Icon(Icons.person, color: medBlue),
+                ),
+                const SizedBox(width: 11),
+            Expanded(
+  child: Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        getGreeting(),
+        style: const TextStyle(
+          color: medMuted,
+          fontSize: 18,
+        ),
+      ),
+      Text(
+  '${loggedInUser?['full_name'] ?? 'User'}!',
+  style: const TextStyle(
+    color: medDarkBlue,
+    fontWeight: FontWeight.w900,
+    fontSize: 15,
+  ),
+),
+    ],
+  ),
+),
+                IconButton(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const NotificationPermissionScreen(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.notifications_none, color: medBlue),
+                ),
+              ],
             ),
-            const SizedBox(width: 11),
-            const Expanded(
+            const SizedBox(height: 20),
+            Container(
+              padding: const EdgeInsets.all(17),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                    colors: [medBlue, Color(0xFF42A9E8)]),
+                borderRadius: BorderRadius.circular(19),
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Good Morning,', style: TextStyle(color: medMuted, fontSize: 18)),
-                  Text('ArJaIz!', style: TextStyle(color: medDarkBlue, fontWeight: FontWeight.w900, fontSize: 15)),
-                ],
+                  const Text("Today's Medication",
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 16)),
+                  const SizedBox(height: 9),
+      Text(
+        '${(snapshot.data ?? []).where((m) => m.active).length} Active Medication(s)',
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    ],
+  ),
+),
+                  
+            const SizedBox(height: 20),
+            const Text('Quick Overview',
+                style: TextStyle(
+                    color: medDarkBlue,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 16)),
+            const SizedBox(height: 10),
+            Row(
+  children: [
+    Expanded(
+      child: _QuickTimeCard(
+        icon: Icons.wb_sunny_outlined,
+        title: 'Morning',
+        time: getReminderTime('Morning'),
+        color: medBlue,
+      ),
+    ),
+    const SizedBox(width: 8),
+    Expanded(
+      child: _QuickTimeCard(
+        icon: Icons.wb_twilight,
+        title: 'Afternoon',
+        time: getReminderTime('Afternoon'),
+        color: const Color(0xFFF39B32),
+      ),
+    ),
+    const SizedBox(width: 8),
+    Expanded(
+      child: _QuickTimeCard(
+        icon: Icons.nightlight_round,
+        title: 'Evening',
+        time: getReminderTime('Evening'),
+        color: medRed,
+      ),
+    ),
+  ],
+),
+            const SizedBox(height: 22),
+            Row(
+              children: [
+                const Expanded(
+                    child: Text('Upcoming Reminders',
+                        style: TextStyle(
+                            color: medDarkBlue,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 16))),
+                TextButton(
+                    onPressed: onOpenMedications,
+                    child: const Text('See all')),
+              ],
+            ),
+            if (upcoming.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(12),
+                child: Text('No upcoming reminders.'),
+              )
+            else
+              ...upcoming.map((m) => _ReminderTile(medication: m)),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: onAdd,
+              icon: const Icon(Icons.add),
+              label: const Text('Add Medication'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: medBlue,
+                side: const BorderSide(color: Color(0xFFB9DDF5)),
+                minimumSize: const Size(double.infinity, 47),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
               ),
             ),
-            IconButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationPermissionScreen())), icon: const Icon(Icons.notifications_none, color: medBlue)),
           ],
-        ),
-        const SizedBox(height: 20),
-        Container(
-          padding: const EdgeInsets.all(17),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(colors: [medBlue, Color(0xFF42A9E8)]),
-            borderRadius: BorderRadius.circular(19),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text("Today's Medication", style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16)),
-              const SizedBox(height: 9),
-              Row(
-                children: [
-                  const Text('2 / 3 taken', style: TextStyle(color: Colors.white, fontSize: 12)),
-                  const Spacer(),
-                  const Text('67%', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
-                ],
-              ),
-              const SizedBox(height: 9),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: const LinearProgressIndicator(value: .67, minHeight: 8, backgroundColor: Color(0x8877C9F3), valueColor: AlwaysStoppedAnimation<Color>(Colors.white)),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 20),
-        const Text('Quick Overview', style: TextStyle(color: medDarkBlue, fontWeight: FontWeight.w900, fontSize: 16)),
-        const SizedBox(height: 10),
-        Row(
-          children: const [
-            Expanded(child: _QuickTimeCard(icon: Icons.wb_sunny_outlined, title: 'Morning', time: '08:00 AM', color: medBlue)),
-            SizedBox(width: 8),
-            Expanded(child: _QuickTimeCard(icon: Icons.wb_twilight, title: 'Afternoon', time: '02:00 PM', color: Color(0xFFF39B32))),
-            SizedBox(width: 8),
-            Expanded(child: _QuickTimeCard(icon: Icons.nightlight_round, title: 'Evening', time: '08:00 PM', color: medRed)),
-          ],
-        ),
-        const SizedBox(height: 22),
-        Row(
-          children: [
-            const Expanded(child: Text('Upcoming Reminders', style: TextStyle(color: medDarkBlue, fontWeight: FontWeight.w900, fontSize: 16))),
-            TextButton(onPressed: onOpenMedications, child: const Text('See all')),
-          ],
-        ),
-        ...upcoming.map((m) => _ReminderTile(medication: m)),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          onPressed: onAdd,
-          icon: const Icon(Icons.add),
-          label: const Text('Add Medication'),
-          style: OutlinedButton.styleFrom(foregroundColor: medBlue, side: const BorderSide(color: Color(0xFFB9DDF5)), minimumSize: const Size(double.infinity, 47), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
-        ),
-      ],
+        );
+      },
     );
   }
 }
+
 
 class _QuickTimeCard extends StatelessWidget {
   final IconData icon;
@@ -1003,9 +1224,11 @@ Text(
   }
 }
 
+
 // 8. MEDICATION LIST
 class MedicationListPage extends StatefulWidget {
   final VoidCallback onChanged;
+
   const MedicationListPage({super.key, required this.onChanged});
 
   @override
@@ -1015,10 +1238,16 @@ class MedicationListPage extends StatefulWidget {
 class _MedicationListPageState extends State<MedicationListPage> {
   String filter = 'All';
 
-  List<Medication> get shown {
-    if (filter == 'Active') return medStore.where((m) => m.active).toList();
-    if (filter == 'Today') return medStore.where((m) => m.times.isNotEmpty).toList();
-    return medStore;
+  late Future<List<Medication>> medications;
+
+  @override
+  void initState() {
+    super.initState();
+    loadMedications();
+  }
+
+  void loadMedications() {
+    medications = DatabaseHelper.instance.getMedications();
   }
 
   @override
@@ -1029,33 +1258,49 @@ class _MedicationListPageState extends State<MedicationListPage> {
           padding: const EdgeInsets.fromLTRB(18, 17, 18, 10),
           child: Row(
             children: [
-              const Expanded(child: Text('My Medications', style: TextStyle(color: medDarkBlue, fontSize: 22, fontWeight: FontWeight.w900))),
+              const Expanded(
+                child: Text(
+                  'My Medications',
+                  style: TextStyle(
+                    color: medDarkBlue,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
               IconButton(
                 onPressed: () async {
-  final message = await Navigator.push<String>(
-    context,
-    MaterialPageRoute(
-      builder: (_) => const MedicationFormScreen(),
-    ),
-  );
+                  final message = await Navigator.push<String>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const MedicationFormScreen(),
+                    ),
+                  );
 
-  setState(() {});
-  widget.onChanged();
+                  if (!mounted) return;
 
-  if (message != null && mounted) {
-    showMessage(context, message);
-  }
-},
-                icon: const Icon(Icons.add_circle_outline, color: medBlue),
+                  setState(loadMedications);
+                  widget.onChanged();
+
+                  if (message != null) {
+                    showMessage(context, message);
+                  }
+                },
+                icon: const Icon(
+                  Icons.add_circle_outline,
+                  color: medBlue,
+                ),
               ),
             ],
           ),
         ),
+
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 18),
           child: Row(
             children: ['All', 'Today', 'Active'].map((v) {
               final selected = filter == v;
+
               return Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: ChoiceChip(
@@ -1064,40 +1309,86 @@ class _MedicationListPageState extends State<MedicationListPage> {
                   onSelected: (_) => setState(() => filter = v),
                   selectedColor: medBlue,
                   backgroundColor: Colors.white,
-                  labelStyle: TextStyle(color: selected ? Colors.white : medMuted, fontWeight: FontWeight.w700, fontSize: 11),
+                  labelStyle: TextStyle(
+                    color: selected ? Colors.white : medMuted,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 11,
+                  ),
                   side: BorderSide.none,
                 ),
               );
             }).toList(),
           ),
         ),
+
         Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.all(18),
-            itemCount: shown.length,
-            itemBuilder: (context, i) {
-              final medication = shown[i];
-              final realIndex = medStore.indexOf(medication);
-              return _MedicationListCard(
-                medication: medication,
-                onEdit: () async {
-  final message = await Navigator.push<String>(
-    context,
-    MaterialPageRoute(
-      builder: (_) => MedicationFormScreen(index: realIndex),
-    ),
-  );
+          child: FutureBuilder<List<Medication>>(
+            future: medications,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(
+                  child: CircularProgressIndicator(),
+                );
+              }
 
-  setState(() {});
-  widget.onChanged();
+              if (snapshot.hasError) {
+                return const Center(
+                  child: Text('Unable to load medications.'),
+                );
+              }
 
-  if (message != null && mounted) {
-    showMessage(context, message);
-  }
-},
-                onDelete: () {
-                  setState(() => medStore.remove(medication));
-                  widget.onChanged();
+              final allMedications = snapshot.data ?? [];
+
+              final shown = allMedications.where((m) {
+                if (filter == 'Active') return m.active;
+                if (filter == 'Today') return m.times.isNotEmpty;
+                return true;
+              }).toList();
+
+              if (shown.isEmpty) {
+                return const Center(
+                  child: Text('No medications found.'),
+                );
+              }
+
+              return ListView.builder(
+                padding: const EdgeInsets.all(18),
+                itemCount: shown.length,
+                itemBuilder: (context, i) {
+                  final medication = shown[i];
+
+                  return _MedicationListCard(
+                    medication: medication,
+                    onEdit: () async {
+                      final message = await Navigator.push<String>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => MedicationFormScreen(
+                            medication: medication,
+                          ),
+                        ),
+                      );
+
+                      if (!mounted) return;
+
+                      setState(loadMedications);
+                      widget.onChanged();
+
+                      if (message != null) {
+                        showMessage(context, message);
+                      }
+                    },
+                    onDelete: () async {
+                      await DatabaseHelper.instance.deleteMedication(
+                        medication.id!,
+                      );
+
+                      if (!mounted) return;
+
+                      setState(loadMedications);
+                      widget.onChanged();
+                    },
+                  );
                 },
               );
             },
@@ -1107,6 +1398,7 @@ class _MedicationListPageState extends State<MedicationListPage> {
     );
   }
 }
+
 
 class _MedicationListCard extends StatelessWidget {
   final Medication medication;
@@ -1208,10 +1500,10 @@ PopupMenuButton<String>(
   }
 }
 
-// 9–10. ADD AND EDIT MEDICATION
 class MedicationFormScreen extends StatefulWidget {
-  final int? index;
-  const MedicationFormScreen({super.key, this.index});
+  final Medication? medication;
+
+  const MedicationFormScreen({super.key, this.medication});
 
   @override
   State<MedicationFormScreen> createState() => _MedicationFormScreenState();
@@ -1225,20 +1517,20 @@ class _MedicationFormScreenState extends State<MedicationFormScreen> {
   String endDate = '';
   List<String> times = ['08:00 AM', '02:00 PM', '08:00 PM'];
 
-  bool get editing => widget.index != null;
+bool get editing => widget.medication != null;
 
   @override
   void initState() {
     super.initState();
     if (editing) {
-      final m = medStore[widget.index!];
-      name.text = m.name;
-      dosage.text = m.dosage;
-      frequency = m.frequency;
-      startDate = m.startDate;
-      endDate = m.endDate;
-      times = List<String>.from(m.times);
-    }
+  final m = widget.medication!;
+  name.text = m.name;
+  dosage.text = m.dosage;
+  frequency = m.frequency;
+  startDate = m.startDate;
+  endDate = m.endDate;
+  times = List<String>.from(m.times);
+}
   }
 
   @override
@@ -1353,21 +1645,31 @@ style: OutlinedButton.styleFrom(
           const SizedBox(height: 25),
           ElevatedButton(
             style: medButton(),
-            onPressed: () {
-              if (name.text.trim().isEmpty || dosage.text.trim().isEmpty) {
+onPressed: () async {          
+      if (name.text.trim().isEmpty || dosage.text.trim().isEmpty) {
                 showMessage(context, 'Please enter the medication name and dosage.');
                 return;
               }
-              final item = Medication(name: name.text.trim(), dosage: dosage.text.trim(), frequency: frequency, startDate: startDate, endDate: endDate, times: List<String>.from(times));
-              final message = editing
-    ? 'Medication updated successfully!'
-    : 'Medication saved successfully!';
+              final item = Medication(
+  id: widget.medication?.id,
+  name: name.text.trim(),
+  dosage: dosage.text.trim(),
+  frequency: frequency,
+  startDate: startDate,
+  endDate: endDate,
+  times: List<String>.from(times),
+  active: widget.medication?.active ?? true,
+);
 
 if (editing) {
-  medStore[widget.index!] = item;
+  await DatabaseHelper.instance.updateMedication(item);
 } else {
-  medStore.add(item);
+  await DatabaseHelper.instance.insertMedication(item);
 }
+
+final message = editing
+    ? 'Medication updated successfully!'
+    : 'Medication saved successfully!';
 
 Navigator.pop(context, message);
             },
@@ -1376,8 +1678,13 @@ Navigator.pop(context, message);
           if (editing) ...[
             const SizedBox(height: 8),
             TextButton(
-              onPressed: () {
-                medStore.removeAt(widget.index!);
+onPressed: () async {
+  await DatabaseHelper.instance.deleteMedication(
+  widget.medication!.id!,
+);
+
+if (!mounted) return;
+Navigator.pop(context);
                 Navigator.pop(context);
               },
               child: const Text('Delete Medication', style: TextStyle(color: medRed, fontWeight: FontWeight.w700)),
@@ -1389,6 +1696,9 @@ Navigator.pop(context, message);
   }
 }
 
+
+
+
 // 11. DOSE SCHEDULE
 class DoseSchedulePage extends StatefulWidget {
   const DoseSchedulePage({super.key});
@@ -1398,51 +1708,492 @@ class DoseSchedulePage extends StatefulWidget {
 }
 
 class _DoseSchedulePageState extends State<DoseSchedulePage> {
-  final Map<String, bool> enabled = {};
+  late Future<List<Medication>> medicationsFuture;
+  late Future<List<Map<String, Object?>>> doseLogsFuture;
+
+  final Set<String> savingDoses = {};
+
+  // Malaysia date and time.
+  DateTime get malaysiaNow {
+    return DateTime.now().toUtc().add(
+      const Duration(hours: 8),
+    );
+  }
+
+  String get todayKey {
+    final now = malaysiaNow;
+
+    return '${now.year}-'
+        '${now.month.toString().padLeft(2, '0')}-'
+        '${now.day.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    loadSchedule();
+  }
+
+  void loadSchedule() {
+    medicationsFuture =
+        DatabaseHelper.instance.getMedications();
+
+    doseLogsFuture =
+        DatabaseHelper.instance.getDoseLogs(todayKey);
+  }
+
+  void refreshDoseLogs() {
+    setState(() {
+      doseLogsFuture =
+          DatabaseHelper.instance.getDoseLogs(todayKey);
+    });
+  }
+
+  // Convert medication date into a DateTime.
+  DateTime? parseMedicationDate(String value) {
+    final parts = value.trim().split(' ');
+
+    if (parts.length != 3) return null;
+
+    const months = {
+      'Jan': 1,
+      'Feb': 2,
+      'Mar': 3,
+      'Apr': 4,
+      'May': 5,
+      'Jun': 6,
+      'Jul': 7,
+      'Aug': 8,
+      'Sep': 9,
+      'Oct': 10,
+      'Nov': 11,
+      'Dec': 12,
+    };
+
+    final day = int.tryParse(parts[0]);
+    final month = months[parts[1]];
+    final year = int.tryParse(parts[2]);
+
+    if (day == null || month == null || year == null) {
+      return null;
+    }
+
+    return DateTime.utc(year, month, day);
+  }
+
+  // Convert reminder time into today's Malaysia time.
+  DateTime? parseReminderTime(String value) {
+    final parts = value.trim().split(RegExp(r'\s+'));
+
+    if (parts.length != 2) return null;
+
+    final timeParts = parts[0].split(':');
+
+    if (timeParts.length != 2) return null;
+
+    var hour = int.tryParse(timeParts[0]);
+    final minute = int.tryParse(timeParts[1]);
+    final period = parts[1].toUpperCase();
+
+    if (hour == null ||
+        minute == null ||
+        hour < 1 ||
+        hour > 12 ||
+        minute < 0 ||
+        minute > 59) {
+      return null;
+    }
+
+    if (period == 'AM') {
+      if (hour == 12) hour = 0;
+    } else if (period == 'PM') {
+      if (hour != 12) hour += 12;
+    } else {
+      return null;
+    }
+
+    final now = malaysiaNow;
+
+    return DateTime.utc(
+      now.year,
+      now.month,
+      now.day,
+      hour,
+      minute,
+    );
+  }
+
+  // Check whether the medication is scheduled for today.
+  bool isScheduledToday(Medication medication) {
+    if (!medication.active) return false;
+
+    final start = parseMedicationDate(medication.startDate);
+
+    if (start == null) return false;
+
+    final now = malaysiaNow;
+
+    final today = DateTime.utc(
+      now.year,
+      now.month,
+      now.day,
+    );
+
+    if (today.isBefore(start)) return false;
+
+    if (medication.endDate.trim().isNotEmpty) {
+      final end = parseMedicationDate(medication.endDate);
+
+      if (end == null || today.isAfter(end)) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  // Determine the dose status.
+  String getDoseStatus(
+    DateTime scheduledTime,
+    bool isTaken,
+  ) {
+    if (isTaken) return 'Taken';
+
+    final difference =
+        malaysiaNow.difference(scheduledTime);
+
+    if (difference.isNegative) {
+      return 'Upcoming';
+    }
+
+    if (difference.inMinutes <= 30) {
+      return 'Due';
+    }
+
+    return 'Overdue';
+  }
+
+  Color getStatusColor(String status) {
+    switch (status) {
+      case 'Taken':
+        return const Color(0xFF16875A);
+      case 'Due':
+        return const Color(0xFFF39B32);
+      case 'Overdue':
+        return medRed;
+      default:
+        return medBlue;
+    }
+  }
+
+  // Save the Taken status into SQLite.
+  Future<void> markAsTaken(
+    int medicationId,
+    String reminderTime,
+  ) async {
+    final key = '$medicationId-$reminderTime';
+
+    if (savingDoses.contains(key)) return;
+
+    setState(() {
+      savingDoses.add(key);
+    });
+
+    try {
+      await DatabaseHelper.instance.markDoseTaken(
+        medicationId,
+        todayKey,
+        reminderTime,
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        savingDoses.remove(key);
+        doseLogsFuture =
+            DatabaseHelper.instance.getDoseLogs(todayKey);
+      });
+
+showMessage(
+  context,
+  'Your medication intake has been recorded.',
+);    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        savingDoses.remove(key);
+      });
+
+      showMessage(context, 'Unable to save dose status.');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(19),
-      children: [
-        pageHeading('Dose Schedule', 'Your planned medication times.'),
-        const SizedBox(height: 18),
-        ...medStore.expand((m) => m.times.map((time) {
-          final key = '${m.name}-$time';
-          enabled.putIfAbsent(key, () => true);
-          return Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(15), border: Border.all(color: const Color(0xFFE3EEF6))),
-            child: Row(
-              children: [
-                Container(width: 40, height: 40, decoration: BoxDecoration(color: medPaleBlue, borderRadius: BorderRadius.circular(12)), child: const Icon(Icons.medication, color: medBlue)),
-                const SizedBox(width: 10),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(m.name, style: const TextStyle(color: medDarkBlue, fontWeight: FontWeight.w800, fontSize: 12)),
-                  const SizedBox(height: 3),
-Text(
-  '${m.dosage} • $time',
-  style: const TextStyle(
-    color: Color(0xFF12345A),
-    fontSize: 10,
-    fontWeight: FontWeight.w600,
-  ),
-),                ])),
-                Switch(value: enabled[key]!, activeColor: medBlue, onChanged: (v) => setState(() => enabled[key] = v)),
-              ],
-            ),
+    return FutureBuilder<List<Medication>>(
+      future: medicationsFuture,
+      builder: (context, medicationSnapshot) {
+        if (medicationSnapshot.connectionState ==
+            ConnectionState.waiting) {
+          return const Center(
+            child: CircularProgressIndicator(),
           );
-        })),
-        const SizedBox(height: 10),
-const Text(
-  'Next dose: Today, 08:00 AM',
-  style: TextStyle(
-    color: Color.fromARGB(255, 238, 241, 244),
-    fontSize: 11,
-    fontWeight: FontWeight.w800,
-  ),
-),      ],
+        }
+
+        if (medicationSnapshot.hasError) {
+          return const Center(
+            child: Text('Unable to load medications.'),
+          );
+        }
+
+        final medications =
+            medicationSnapshot.data ?? [];
+
+        final todayMedications = medications
+            .where(isScheduledToday)
+            .toList();
+
+        return FutureBuilder<List<Map<String, Object?>>>(
+          future: doseLogsFuture,
+          builder: (context, logSnapshot) {
+            if (logSnapshot.connectionState ==
+                ConnectionState.waiting) {
+              return const Center(
+                child: CircularProgressIndicator(),
+              );
+            }
+
+            if (logSnapshot.hasError) {
+              return const Center(
+                child: Text('Unable to load dose records.'),
+              );
+            }
+
+            final logs = logSnapshot.data ?? [];
+
+            final takenDoses = logs
+                .where((log) => log['is_taken'] == 1)
+                .map(
+                  (log) =>
+                      '${log['medication_id']}-${log['reminder_time']}',
+                )
+                .toSet();
+
+            final now = malaysiaNow;
+
+            final dateText =
+                '${now.day} '
+                '${[
+                  'Jan', 'Feb', 'Mar', 'Apr',
+                  'May', 'Jun', 'Jul', 'Aug',
+                  'Sep', 'Oct', 'Nov', 'Dec'
+                ][now.month - 1]} '
+                '${now.year}';
+
+            return ListView(
+              padding: const EdgeInsets.all(19),
+              children: [
+                pageHeading(
+                  'Dose Schedule',
+                  'Your planned medication times.',
+                ),
+
+                const SizedBox(height: 8),
+
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.calendar_today,
+                      color: medBlue,
+                      size: 16,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      dateText,
+                      style: const TextStyle(
+                        color: medMuted,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      onPressed: () {
+                        setState(loadSchedule);
+                      },
+                      icon: const Icon(
+                        Icons.refresh,
+                        color: medBlue,
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 12),
+
+                if (todayMedications.isEmpty)
+                  const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(25),
+                      child: Text(
+                        'No medication schedules for today.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+
+                ...todayMedications.map((medication) {
+                  return Column(
+                    crossAxisAlignment:
+                        CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          top: 12,
+                          bottom: 8,
+                        ),
+                        child: Text(
+                          medication.name,
+                          style: const TextStyle(
+                            color: medDarkBlue,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+
+                      Text(
+                        'Dosage: ${medication.dosage}',
+                        style: const TextStyle(
+                          color: medMuted,
+                          fontSize: 12,
+                        ),
+                      ),
+
+                      const SizedBox(height: 9),
+
+                      ...medication.times.map((time) {
+                        final scheduledTime =
+                            parseReminderTime(time);
+
+                        if (scheduledTime == null ||
+                            medication.id == null) {
+                          return const SizedBox.shrink();
+                        }
+
+                        final key =
+                            '${medication.id}-$time';
+
+                        final isTaken =
+                            takenDoses.contains(key);
+
+                        final status = getDoseStatus(
+                          scheduledTime,
+                          isTaken,
+                        );
+
+                        final statusColor =
+                            getStatusColor(status);
+
+                        return Container(
+                          margin: const EdgeInsets.only(
+                            bottom: 10,
+                          ),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius:
+                                BorderRadius.circular(15),
+                            border: Border.all(
+                              color: const Color(0xFFE2EDF5),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment:
+                                CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.access_time,
+                                    color: medBlue,
+                                  ),
+                                  const SizedBox(width: 9),
+                                  Expanded(
+                                    child: Text(
+                                      time,
+                                      style: const TextStyle(
+                                        color: medDarkBlue,
+                                        fontWeight:
+                                            FontWeight.w800,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ),
+                                  Container(
+                                    padding:
+                                        const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: statusColor.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                      borderRadius:
+                                          BorderRadius.circular(20),
+                                    ),
+                                    child: Text(
+                                      status,
+                                      style: TextStyle(
+                                        color: statusColor,
+                                        fontWeight:
+                                            FontWeight.w800,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+
+                              if (!isTaken &&
+                                  !scheduledTime.isAfter(
+                                    malaysiaNow,
+                                  )) ...[
+                                const SizedBox(height: 12),
+
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: ElevatedButton(
+                                    style: medButton(
+                                      color: medBlue,
+                                    ),
+                                    onPressed:
+                                        savingDoses.contains(key)
+                                            ? null
+                                            : () => markAsTaken(
+                                                  medication.id!,
+                                                  time,
+                                                ),
+                                    child: Text(
+  savingDoses.contains(key)
+      ? 'Saving...'
+      : 'I Have Taken It',
+),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                  );
+                }),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 }
@@ -1550,8 +2301,30 @@ class SettingsPage extends StatelessWidget {
           child: Row(children: [
             const CircleAvatar(radius: 25, backgroundColor: medPaleBlue, child: Icon(Icons.person, color: medBlue)),
             const SizedBox(width: 12),
-            const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('ArJaIz', style: TextStyle(color: medDarkBlue, fontWeight: FontWeight.w900)), Text('ArJaIz@example.com', style: TextStyle(color: medMuted, fontSize: 11))])),
-            IconButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileScreen())), icon: const Icon(Icons.chevron_right, color: medBlue)),
+     Expanded(
+  child: Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        loggedInUser?['full_name']?.toString() ?? 'User',
+        style: const TextStyle(
+          color: medDarkBlue,
+          fontWeight: FontWeight.w800,
+          fontSize: 13,
+        ),
+      ),
+      Text(
+        loggedInUser?['email']?.toString() ?? '',
+        style: const TextStyle(
+          color: medMuted,
+          fontSize: 10,
+        ),
+      ),
+    ],
+  ),
+),
+     
+     IconButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileScreen())), icon: const Icon(Icons.chevron_right, color: medBlue)),
           ]),
         ),
         const SizedBox(height: 15),
@@ -1566,14 +2339,15 @@ class SettingsPage extends StatelessWidget {
         ElevatedButton(
   style: medButton(),
   onPressed: () {
-    showMessage(context, 'Logout successful! See you again.');
+  showMessage(context, 'Logout successful! See you again.');
+  loggedInUser = null;
 
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-      (route) => false,
-    );
-  },
+  Navigator.pushAndRemoveUntil(
+    context,
+    MaterialPageRoute(builder: (_) => const LoginScreen()),
+    (route) => false,
+  );
+},
   child: const Text('Log Out'),
 ),
       ],
@@ -1613,9 +2387,23 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  final name = TextEditingController(text: 'ArJaIz');
-  final email = TextEditingController(text: 'ArJaIz@example.com');
-  final phone = TextEditingController(text: '+60 12 345 6789');
+late final TextEditingController name;
+late final TextEditingController email;
+late final TextEditingController phone;
+
+@override
+void initState() {
+  super.initState();
+  name = TextEditingController(
+    text: loggedInUser?['full_name']?.toString() ?? '',
+  );
+  email = TextEditingController(
+    text: loggedInUser?['email']?.toString() ?? '',
+  );
+  phone = TextEditingController(
+    text: loggedInUser?['phone']?.toString() ?? '',
+  );
+}
 
   @override
   void dispose() {
@@ -1634,9 +2422,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
         children: [
           const CircleAvatar(radius: 48, backgroundColor: medPaleBlue, child: Icon(Icons.person, color: medBlue, size: 52)),
           const SizedBox(height: 10),
-          const Center(child: Text('ArJaIz', style: TextStyle(color: medDarkBlue, fontWeight: FontWeight.w900, fontSize: 17))),
-          const Center(child: Text('ArJaIz@example.com', style: TextStyle(color: medMuted, fontSize: 11))),
-          const SizedBox(height: 28),
+Center(
+  child: Text(
+    name.text,
+    style: const TextStyle(
+      color: medDarkBlue,
+      fontWeight: FontWeight.w900,
+      fontSize: 17,
+    ),
+  ),
+),
+Center(
+  child: Text(
+    email.text,
+    style: const TextStyle(
+      color: medMuted,
+      fontSize: 11,
+    ),
+  ),
+),          const SizedBox(height: 28),
           fieldLabel('Full Name'),
           TextField(controller: name, decoration: const InputDecoration(prefixIcon: Icon(Icons.person_outline))),
           const SizedBox(height: 16),
